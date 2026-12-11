@@ -307,3 +307,17 @@ def test_bytea_array(conn, fmt_in, fmt_out):
     a = [bytes(range(0, 256))]
     (res,) = cur.execute(f"select %{fmt_in.value}::bytea[]", (a,)).fetchone()
     assert res == a
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_bytea_array_escape(conn, binary):
+    # An array element in escape format is not null-terminated in the array
+    # buffer: the bytea loader must not read past the end of the element.
+    conn.execute("set bytea_output = escape")
+    cur = conn.cursor()
+    a, b = cur.execute(
+        "select ARRAY['\\x'::bytea, '\\x61'::bytea], ARRAY['\\x'::bytea]",
+        binary=binary,
+    ).fetchone()
+    assert a == [b"", b"a"]
+    assert b == [b""]

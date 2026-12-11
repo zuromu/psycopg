@@ -291,8 +291,11 @@ cdef class ByteaLoader(CLoader):
 
     cdef object cload(self, const char *data, size_t length):
         cdef size_t len_out
+        # PQunescapeBytea wants a null-terminated string, but array elements
+        # are not null-terminated in the array buffer (#1555).
+        cdef bytes buf = data[:length]
         cdef unsigned char *out = libpq.PQunescapeBytea(
-            <const unsigned char *>data, &len_out)
+            <const unsigned char *>PyBytes_AsString(buf), &len_out)
         if out is NULL:
             raise MemoryError(
                 f"couldn't allocate for unescape_bytea of {len(data)} bytes"
