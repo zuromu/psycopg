@@ -179,6 +179,14 @@ def test_dump_decimal_numeric_binary_too_big(val, msg):
         Transformer().dump_sequence([Decimal(val)], [PyFormat.BINARY])
 
 
+@pytest.mark.parametrize("val", ["NaN", "sNaN", "-NaN", "-sNaN", "NaN123"])
+@pytest.mark.parametrize("fmt_in", PyFormat)
+def test_dump_decimal_nan(conn, val, fmt_in):
+    cur = conn.cursor()
+    cur.execute(f"select %{fmt_in.value}::numeric::text", (Decimal(val),))
+    assert cur.fetchone()[0] == "NaN"
+
+
 @pytest.mark.slow
 @pytest.mark.crdb_skip("binary decimal")
 def test_roundtrip_numeric_binary_limits(conn):

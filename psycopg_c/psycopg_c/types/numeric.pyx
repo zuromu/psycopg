@@ -635,11 +635,11 @@ cdef Py_ssize_t dump_decimal_to_text(obj, bytearray rv, Py_ssize_t offset) excep
     b = bytes(str(obj), "utf-8")
     PyBytes_AsStringAndSize(b, &src, &length)
 
-    if src[0] != b's':
+    if not obj.is_nan():
         buf = CDumper.ensure_size(rv, offset, length)
         memcpy(buf, src, length)
 
-    else:  # convert sNaN to NaN
+    else:  # convert NaN, sNaN and the signed/payload variants to NaN
         length = 3  # NaN
         buf = CDumper.ensure_size(rv, offset, length)
         memcpy(buf, b"NaN", length)
