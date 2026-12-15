@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import threading
 from types import ModuleType
 from typing import Any
+from collections.abc import Callable
 
 import pytest
 
@@ -10,7 +12,7 @@ import psycopg
 from psycopg import errors as e
 from psycopg import postgres, pq, sql
 from psycopg.abc import Buffer
-from psycopg.adapt import Dumper, Loader, PyFormat, Transformer
+from psycopg.adapt import AdaptersMap, Dumper, Loader, PyFormat, Transformer
 from psycopg._cmodule import _psycopg
 from psycopg.postgres import types as builtins
 from psycopg.types.array import ListBinaryDumper, ListDumper
@@ -102,6 +104,65 @@ def test_register_dumper_by_class_name_after_lookup(conn):
     dumper2 = make_dumper("y")
     conn.adapters.register_dumper(name, dumper2)
     assert conn.adapters.get_dumper(MyStr, PyFormat.TEXT) is dumper2
+
+
+class InterleavingDumpers(dict[Any, Any]):
+    """A dumper map running a hook on the first by-name lookup."""
+
+    def __init__(
+        self, initial: dict[Any, Any], on_name_get: Callable[[], None]
+    ) -> None:
+        super().__init__(initial)
+        self._on_name_get = on_name_get
+        self._fired = False
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        if not self._fired and isinstance(key, str):
+            self._fired = True
+            self._on_name_get()
+        return super().get(key, default)
+
+
+def test_get_dumper_by_class_name_race():
+    """A concurrent lookup must not lose a dumper moved from name to class.
+
+    The swap in get_dumper() is not atomic: a thread that misses the name key
+    because another thread just moved it must look the class up again instead
+    of reporting the type as unadaptable.
+    """
+    adapters = AdaptersMap()
+    fmt = PyFormat.AUTO
+    dumper = make_dumper("x")
+    name = f"{MyStr.__module__}.{MyStr.__qualname__}"
+    release = threading.Event()
+    moved = threading.Event()
+
+    def move_name_to_class() -> None:
+        # Let the main thread complete the swap the worker is racing with.
+        release.set()
+        assert moved.wait(5)
+
+    dmap = InterleavingDumpers({name: dumper}, move_name_to_class)
+    adapters._dumpers[fmt] = dmap
+    results: list[type[Dumper]] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            results.append(adapters.get_dumper(MyStr, fmt))
+        except BaseException as ex:
+            errors.append(ex)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    assert release.wait(5)
+    dmap[MyStr] = dumper
+    dmap.pop(name, None)
+    moved.set()
+    thread.join(5)
+
+    assert not errors
+    assert results == [dumper]
 
 
 @pytest.mark.crdb("skip", reason="global adapters don't affect crdb")

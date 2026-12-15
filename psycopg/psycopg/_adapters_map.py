@@ -233,6 +233,13 @@ class AdaptersMap:
                 dmap.pop(fqn, None)
                 return d
 
+            # The swap above is not atomic: another thread may have moved the
+            # name to the class key after our lookup of the name missed it.
+            try:
+                return dmap[scls]
+            except KeyError:
+                pass
+
         format = PyFormat(format)
         raise e.ProgrammingError(
             f"cannot adapt type {cls.__name__!r} using placeholder '%{format.value}'"

@@ -54,6 +54,8 @@ Psycopg 3.3.11 (unreleased)
   doesn't fit a `!timedelta` (:ticket:`#1552`).
 - Fix loading :sql:`bytea` arrays in text format with ``bytea_output`` set
   to ``escape`` in the C implementation (:ticket:`#1555`).
+- Fix a race in the dumper lookup by type name which could report a type as
+  not adaptable on its first concurrent use (:ticket:`#1566`).
 
 
 Current release
