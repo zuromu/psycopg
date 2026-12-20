@@ -320,7 +320,10 @@ def pipeline_communicate(
                         res.append(r)
 
         if cready & READY_W:
-            pgconn.flush()
+            if pgconn.flush():
+                # Not all the data was sent yet: wait for the socket to be
+                # writable again, still receiving results in the meanwhile.
+                continue
             if not commands:
                 break
             commands.popleft()()

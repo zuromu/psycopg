@@ -1,4 +1,5 @@
 import time
+from typing import cast
 from functools import partial
 from collections import deque
 
@@ -6,6 +7,7 @@ import pytest
 
 import psycopg
 from psycopg import pq, waiting
+from psycopg.pq.abc import PGconn
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 
@@ -103,6 +105,30 @@ def _run_pipeline_communicate(pgconn, generators, commands, expected_statuses):
                 actual_statuses.append(result.status)
 
     assert actual_statuses == expected_statuses
+
+
+class IncompleteFlushPGconn:
+    """A pgconn stand-in whose output buffer needs two flushes to drain."""
+
+    def __init__(self) -> None:
+        self.flush_calls = 0
+
+    def flush(self) -> int:
+        self.flush_calls += 1
+        return 1 if self.flush_calls == 1 else 0
+
+
+def test_pipeline_communicate_flush_unsent():
+    # If flush() reports data still to send, the generator must wait to write
+    # again instead of returning: the caller would otherwise wait for results
+    # that the server cannot send before receiving the rest of the commands.
+    fake = IncompleteFlushPGconn()
+    gen = psycopg.generators._pipeline_communicate(cast(PGconn, fake), deque())
+    assert next(gen) == waiting.Wait.RW
+    assert gen.send(waiting.Ready.W) == waiting.Wait.RW
+    with pytest.raises(StopIteration):
+        gen.send(waiting.Ready.W)
+    assert fake.flush_calls == 2
 
 
 @pytest.mark.pipeline
