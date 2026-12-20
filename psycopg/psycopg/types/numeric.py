@@ -12,6 +12,7 @@ from abc import ABC, abstractmethod
 from math import log
 from typing import TYPE_CHECKING, Any, DefaultDict, cast
 from decimal import Context, Decimal, DefaultContext
+from threading import Lock
 from collections.abc import Callable
 
 from .. import _oids
@@ -361,6 +362,7 @@ MAX_PGDIGITS = MAX_WEIGHT + 1
 # It is a 131073 digits number, taking about 57KB, and it is only needed to
 # check values of that size: calculate it on first use and cache it.
 MAX_NUMERIC_INT: int | None = None
+_max_numeric_int_lock = Lock()
 
 _decimal_special = {
     NUMERIC_NAN: Decimal("NaN"),
@@ -589,8 +591,9 @@ def dump_int_to_numeric_binary(obj: int) -> bytearray:
     # valid count.
     if ndigits > MAX_PGDIGITS:
         global MAX_NUMERIC_INT
-        if MAX_NUMERIC_INT is None:
-            MAX_NUMERIC_INT = pow(10_000, MAX_PGDIGITS)
+        with _max_numeric_int_lock:
+            if MAX_NUMERIC_INT is None:
+                MAX_NUMERIC_INT = pow(10_000, MAX_PGDIGITS)
 
         # The bit-length estimate may include one leading zero PG digit.
         # Resolve the boundary exactly before rejecting the value.

@@ -19,6 +19,7 @@ from cpython.unicode cimport PyUnicode_DecodeUTF8
 
 import sys
 from decimal import Context, Decimal, DefaultContext
+from threading import Lock
 
 from psycopg_c._psycopg cimport endian
 
@@ -193,6 +194,7 @@ cdef extern from *:
 # It is a 131073 digits number, taking about 57KB, and it is only needed to
 # check values of that size: calculate it on first use and cache it.
 cdef object MAX_NUMERIC_INT = None
+cdef object _max_numeric_int_lock = Lock()
 
 
 @cython.final
@@ -894,10 +896,11 @@ cdef Py_ssize_t dump_int_to_numeric_binary(
     # valid count.
     if ndigits > MAX_PGDIGITS:
         global MAX_NUMERIC_INT
-        if MAX_NUMERIC_INT is None:
-            # Note: use pow(), not '**', which Cython would compile into a
-            # C double pow(), returning inf instead of an exact integer.
-            MAX_NUMERIC_INT = pow(10_000, MAX_PGDIGITS)
+        with _max_numeric_int_lock:
+            if MAX_NUMERIC_INT is None:
+                # Note: use pow(), not '**', which Cython would compile into a
+                # C double pow(), returning inf instead of an exact integer.
+                MAX_NUMERIC_INT = pow(10_000, MAX_PGDIGITS)
 
         # The bit-length estimate may include one leading zero PG digit.
         # Resolve the boundary exactly before rejecting the value.

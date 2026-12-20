@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import enum
+import time
 import decimal
+import threading
 from math import exp, isinf, isnan
 from typing import Any
 from decimal import Decimal
@@ -99,6 +101,43 @@ def test_dump_int_numeric_binary_limits():
     for val in (limit, -limit):
         with pytest.raises(psycopg.DataError, match="maximum 32768 base-10000 digits"):
             Transformer().dump_sequence([val], [PyFormat.AUTO])
+
+
+def test_dump_int_numeric_binary_limits_thread_safe(monkeypatch):
+    # MAX_NUMERIC_INT is calculated lazily: two threads dumping a huge number
+    # at the same time must calculate it only once.
+    from psycopg.types import numeric
+
+    calls = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    def fake_pow(base, exp):
+        calls.append(1)
+        entered.set()
+        release.wait(5)
+        # Bigger than 10_000 ** exp, so the dump is rejected after the check.
+        return 1 << (exp * 14)
+
+    monkeypatch.setattr(numeric, "MAX_NUMERIC_INT", None)
+    monkeypatch.setattr(numeric, "pow", fake_pow, raising=False)
+
+    def dump():
+        with pytest.raises(psycopg.DataError):
+            numeric.dump_int_to_numeric_binary(1 << 500_000)
+
+    t1 = threading.Thread(target=dump)
+    t1.start()
+    assert entered.wait(5)
+    t2 = threading.Thread(target=dump)
+    t2.start()
+    time.sleep(0.1)
+    release.set()
+    t1.join(5)
+    t2.join(5)
+    assert not t1.is_alive()
+    assert not t2.is_alive()
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
